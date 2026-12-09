@@ -6,6 +6,8 @@ import { useGetSingleUserQuery } from "~/store/api/membersApi";
 import MCIcon from "@expo/vector-icons/MaterialCommunityIcons";
 import capitalizeWords from "~/utils/capitalizeWords";
 import { backgroundColor, textColor } from "~/constants/roleColor";
+import MemberAvatar from "~/components/member/MemberAvatar";
+import { fromNow } from "~/utils/dateFormatter";
 
 const SingleMembersScreen = ({ navigation, route }: any) => {
   const { id } = route.params;
@@ -39,23 +41,31 @@ const SingleMembersScreen = ({ navigation, route }: any) => {
         <View style={{ alignItems: "flex-end" }}>
           <TouchableOpacity
             onPress={() => navigation.navigate("home-messages-single", { id, fullName: member?.fullName })}
+            accessibilityRole="button"
+            accessibilityLabel={`Message ${member?.fullName || "member"}`}
+            style={{ minWidth: 48, minHeight: 48, justifyContent: "center", alignItems: "center" }}
           >
             <MCIcon name="message-text-outline" color={palette.primary} size={28} />
           </TouchableOpacity>
         </View>
 
         <View style={{ alignItems: "center" }}>
-          {member?.avatarUrl ? (
-            <Image source={{ uri: member?.avatarUrl }} style={styles.avatar} />
-          ) : (
-            <View style={[styles.avatarIcon, { backgroundColor: backgroundColor[member?.role] }]}>
-              <MCIcon name="account" size={48} color={textColor[member?.role]} />
-            </View>
-          )}
+          <MemberAvatar uri={member?.avatarUrl} name={member?.fullName} role={member?.role} size={96} />
         </View>
 
         <View>
           <Text style={[typography.textLg, typography.fontSemiBold, { textAlign: "center" }]}>{member?.fullName}</Text>
+          {member?.statusText ? (
+            <Text style={styles.status}>
+              “{member.statusText}”
+              {member?.statusUpdatedAt ? (
+                <Text style={{ fontStyle: "normal", color: palette.grey }}>
+                  {" · "}
+                  {fromNow(new Date(member.statusUpdatedAt))}
+                </Text>
+              ) : null}
+            </Text>
+          ) : null}
           <Text style={[typography.textBase, { textAlign: "center" }]}>{member?.membershipId}</Text>
           <Text
             style={[styles.role, { backgroundColor: backgroundColor[member?.role], color: textColor[member?.role] }]}
@@ -112,6 +122,14 @@ const styles = StyleSheet.create({
     ...typography.textSm,
     ...typography.fontSemiBold,
     alignSelf: "center",
+  },
+  status: {
+    ...typography.textSm,
+    color: palette.greyDark,
+    fontStyle: "italic",
+    textAlign: "center",
+    marginTop: 6,
+    paddingHorizontal: 12,
   },
   memberRow: { flexDirection: "row", gap: 4 },
   memberLabel: { ...typography.textBase, color: palette.grey },

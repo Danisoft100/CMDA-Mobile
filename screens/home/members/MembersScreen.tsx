@@ -118,6 +118,7 @@ const MembersScreen = ({ navigation }: any) => {
               id={mem._id}
               fullName={mem.fullName}
               avatar={mem.avatarUrl}
+              statusText={mem.statusText}
               role={mem.role}
               region={mem.region}
               width="auto"

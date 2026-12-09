@@ -43,6 +43,7 @@ export const api = createApi({
   reducerPath: "api",
   baseQuery: baseQueryWithRefresh,
   tagTypes: [
+    "MEMBER_STATUSES",
     "AUTH_USER",
     "USER_SETTINGS",
     "TRANSIT",

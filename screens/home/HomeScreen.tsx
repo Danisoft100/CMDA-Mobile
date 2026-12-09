@@ -3,6 +3,8 @@ import {
   Image,
   ImageBackground,
   Linking,
+  Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -38,11 +40,18 @@ import Button from "~/components/form/Button";
 import Toast from "react-native-toast-message";
 import { useNavigation } from "@react-navigation/native";
 import LifetimeMemberStatus from "~/components/member/LifetimeMemberStatus";
+import { StatusEditorModal, StatusPrompt, useMyStatus } from "~/components/home/StatusEditor";
+import CommunityUpdates from "~/components/home/CommunityUpdates";
+
+const SUGGESTION_URL = "https://cmdanigeria.net/support?kind=feedback";
 
 const HomeScreen = ({ navigation }: any) => {
   const { user } = useSelector(selectAuth);
   const [openDevotional, setOpenDevotional] = useState(false);
   const [openFaithModal, setOpenFaithModal] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [statusEditorOpen, setStatusEditorOpen] = useState(false);
+  const { statusText: myStatus } = useMyStatus();
   const [createFaithEntry, { isLoading: isCreatingFaith }] =
     useCreateFaithEntryMutation();
   const headerNavigation = useNavigation<any>();
@@ -132,11 +141,10 @@ const HomeScreen = ({ navigation }: any) => {
             alignItems: "center",
             gap: 8,
           }}
-          onPress={() =>
-            headerNavigation.navigate("home-profile", { fromHome: true })
-          }
+          onPress={() => setAccountMenuOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`Open profile for ${user?.fullName || "member"}`}
+          accessibilityLabel="Account menu"
+          accessibilityHint="View your profile or set a status"
         >
           {user?.avatarUrl ? (
             <Image style={styles.avatar} source={{ uri: user?.avatarUrl }} />
@@ -332,6 +340,8 @@ const HomeScreen = ({ navigation }: any) => {
         </View>
       </ImageBackground>
 
+      <StatusPrompt />
+
       {/* Impact Fund Banner */}
       <View style={styles.impactFundBanner}>
         <View style={styles.impactFundBadge}>
@@ -355,6 +365,8 @@ const HomeScreen = ({ navigation }: any) => {
         </TouchableOpacity>
       </View>
 
+      <CommunityUpdates navigation={navigation} currentUserId={user?._id} />
+
       <View>
         <SectionHeader
           title="Connect with Members"
@@ -375,6 +387,7 @@ const HomeScreen = ({ navigation }: any) => {
                   avatar={mem.avatarUrl}
                   role={mem.role}
                   region={mem.region}
+                  statusText={mem.statusText}
                   style={{ marginRight: 8 }}
                   navigation={navigation}
                 />
@@ -542,7 +555,88 @@ const HomeScreen = ({ navigation }: any) => {
         )}
       </View>
 
-      {/*  */}
+      <TouchableOpacity
+        style={styles.suggestCard}
+        onPress={() =>
+          Linking.openURL(SUGGESTION_URL).catch(() =>
+            Toast.show({
+              type: "error",
+              text1: "Couldn't open the suggestion form",
+              text2: "Visit cmdanigeria.net/support in your browser.",
+            }),
+          )
+        }
+        activeOpacity={0.8}
+        accessibilityRole="link"
+        accessibilityLabel="Suggest an idea"
+        accessibilityHint="Opens the CMDA feedback form in your browser"
+      >
+        <MCIcon name="lightbulb-on-outline" size={28} color={palette.primary} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[typography.textBase, typography.fontSemiBold]}>
+            Suggest an idea
+          </Text>
+          <Text style={[typography.textSm, { color: palette.greyDark }]}>
+            Tell us how CMDA and this app can serve you better
+          </Text>
+        </View>
+        <MCIcon name="open-in-new" size={20} color={palette.greyDark} />
+      </TouchableOpacity>
+
+      {/* Account menu from the header avatar: profile and status shortcut */}
+      <Modal
+        visible={accountMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAccountMenuOpen(false)}
+      >
+        <View style={styles.menuBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setAccountMenuOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close account menu"
+          />
+          <View style={styles.menuCard} accessibilityViewIsModal>
+            <Text style={[typography.textBase, typography.fontSemiBold]} numberOfLines={1}>
+              {user?.fullName || "Member"}
+            </Text>
+            <TouchableOpacity
+              style={styles.menuItem}
+              accessibilityRole="button"
+              onPress={() => {
+                setAccountMenuOpen(false);
+                headerNavigation.navigate("home-profile", { fromHome: true });
+              }}
+            >
+              <MCIcon name="account-outline" size={22} color={palette.primary} />
+              <Text style={[typography.textSm, typography.fontSemiBold]}>View profile</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.menuItem}
+              accessibilityRole="button"
+              onPress={() => {
+                setAccountMenuOpen(false);
+                setStatusEditorOpen(true);
+              }}
+            >
+              <MCIcon name="message-badge-outline" size={22} color={palette.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[typography.textSm, typography.fontSemiBold]}>
+                  {myStatus ? "Edit status" : "Set a status"}
+                </Text>
+                {myStatus ? (
+                  <Text style={[typography.textXs, { color: palette.greyDark }]} numberOfLines={1}>
+                    {myStatus}
+                  </Text>
+                ) : null}
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      <StatusEditorModal visible={statusEditorOpen} onClose={() => setStatusEditorOpen(false)} />
+
       <DevotionalModal
         visible={openDevotional}
         onClose={() => setOpenDevotional(false)}
@@ -664,6 +758,39 @@ const styles = StyleSheet.create({
     ...typography.textBase,
     ...typography.fontSemiBold,
     color: palette.primary,
+  },
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: palette.black + "4D",
+    alignItems: "flex-start",
+    paddingTop: 72,
+    paddingHorizontal: 16,
+  },
+  menuCard: {
+    backgroundColor: palette.white,
+    borderRadius: 16,
+    padding: 12,
+    minWidth: 240,
+    maxWidth: 320,
+    gap: 2,
+  },
+  menuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 48,
+    paddingHorizontal: 4,
+  },
+  suggestCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: palette.white,
+    borderColor: palette.primary + "4D",
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 16,
+    minHeight: 64,
   },
   faithNewButton: {
     backgroundColor: palette.primary,

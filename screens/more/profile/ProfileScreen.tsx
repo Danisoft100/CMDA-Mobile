@@ -26,6 +26,7 @@ import { useGetSubscriptionStatusQuery } from "~/store/api/paymentsApi";
 import { useGetRegisteredEventsQuery } from "~/store/api/eventsApi";
 import { useTutorial } from "~/contexts/TutorialContext";
 import LifetimeMemberStatus from "~/components/member/LifetimeMemberStatus";
+import { ProfileStatus } from "~/components/home/StatusEditor";
 
 const ProfileScreen = ({ navigation, route }: any) => {
   const fromHome = route.params?.fromHome;
@@ -280,6 +281,7 @@ const ProfileScreen = ({ navigation, route }: any) => {
           <Text style={[typography.textBase, { textAlign: "center" }]}>
             {user?.membershipId}
           </Text>
+          <ProfileStatus />
           <View style={styles.memberBadges}>
             <Text
               style={[

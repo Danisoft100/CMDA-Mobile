@@ -1,9 +1,10 @@
 import React from "react";
-import { View, Text, Image, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import MCIcon from "@expo/vector-icons/MaterialCommunityIcons";
 import capitalizeWords from "~/utils/capitalizeWords";
 import { palette, typography } from "~/theme";
 import { backgroundColor, textColor } from "~/constants/roleColor";
+import MemberAvatar from "~/components/member/MemberAvatar";
 
 const MemberCard = ({
   width = 256,
@@ -14,26 +15,12 @@ const MemberCard = ({
   avatar,
   role,
   region,
+  statusText,
   style = {},
 }: any) => {
   return (
     <View style={[styles.card, { width }, style]}>
-      {avatar ? (
-        <Image
-          style={[styles.avatar]}
-          source={{ uri: avatar }}
-          resizeMode="cover"
-        />
-      ) : (
-        <View style={styles.iconContainer}>
-          <MCIcon
-            name="account"
-            size={60}
-            color={textColor[role]}
-            style={[{ backgroundColor: backgroundColor[role] }, styles.icon]}
-          />
-        </View>
-      )}
+      <MemberAvatar uri={avatar} name={fullName} role={role} size={80} />
 
       <View style={[styles.textContainer, { gap: 8 }]}>
         <Text
@@ -42,6 +29,17 @@ const MemberCard = ({
         >
           {fullName}
         </Text>
+        {statusText ? (
+          <Text
+            style={[
+              typography.textXs,
+              { color: palette.greyDark, fontStyle: "italic", textAlign: "center" },
+            ]}
+            numberOfLines={2}
+          >
+            “{statusText}”
+          </Text>
+        ) : null}
         <Text
           style={[
             styles.role,
