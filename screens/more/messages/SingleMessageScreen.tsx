@@ -22,6 +22,9 @@ const TYPING_TIMEOUT_MS = 6000;
 const SingleMessageScreen = ({ navigation, route }: any) => {
   const { user } = useSelector(selectAuth);
   const listRef = useRef<FlatList<any>>(null);
+  // Only follow new content when the member is already at the bottom (or just sent something).
+  const nearBottom = useRef(true);
+  const lastFollowedId = useRef<string | null>(null);
   const [text, setText] = useState("");
   const pendingMessage = useRef<{ content: string; id: string } | null>(null);
   const [page, setPage] = useState(1);
@@ -279,9 +282,15 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
           style={styles.messagesContainer}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
+          onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+            nearBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
+          }}
+          scrollEventThrottle={100}
           onContentSizeChange={() => {
-            // Also scrolls when the typing bubble appears.
-            if (page === 1) listRef.current?.scrollToEnd({ animated: true });
+            const last = allMessages[allMessages.length - 1];
+            const justSent = last && last._id !== lastFollowedId.current && String(last.sender) === String(user?._id);
+            if (last) lastFollowedId.current = last._id;
+            if (page === 1 && (nearBottom.current || justSent)) listRef.current?.scrollToEnd({ animated: true });
           }}
           ListHeaderComponent={
             <>
