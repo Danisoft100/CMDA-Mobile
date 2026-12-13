@@ -42,10 +42,15 @@ function NotificationSync() {
     const unsubscribePush = PushNotificationService.subscribeToForegroundNotifications(refresh);
     socket?.on("notification:new", refresh);
     socket?.on("connect", refresh);
+    // Unread message badge: update when a message arrives or a conversation is read on any device.
+    socket?.on("message:new", refresh);
+    socket?.on("conversation:read", refresh);
     return () => {
       unsubscribePush();
       socket?.off("notification:new", refresh);
       socket?.off("connect", refresh);
+      socket?.off("message:new", refresh);
+      socket?.off("conversation:read", refresh);
     };
   }, [dispatch, isAuthenticated, socket]);
 

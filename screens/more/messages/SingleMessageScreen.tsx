@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 import { typography, palette } from "~/theme";
 import MCIcon from "@expo/vector-icons/MaterialCommunityIcons";
-import MessageCard from "~/components/messages/MessageCard";
+import MessageCard, { TypingBubble } from "~/components/messages/MessageCard";
+import { useIsFocused } from "@react-navigation/native";
+import { applyStatus, isInConversation, messageStatus, upsertMessage, useTypingEmitter } from "~/utils/chat";
 import ContactListItem from "~/components/messages/ContactListItem";
 import { useGetSingleUserQuery } from "~/store/api/membersApi";
 import { useBlockUserMutation, useGetChatHistoryQuery, useReportMessageMutation, useSendMessageMutation } from "~/store/api/chatsApi";
@@ -15,6 +17,7 @@ import * as Crypto from "expo-crypto";
 import { getApiErrorMessage } from "~/utils/getApiErrorMessage";
 
 const PAGE_SIZE = 50;
+const TYPING_TIMEOUT_MS = 6000;
 
 const SingleMessageScreen = ({ navigation, route }: any) => {
   const { user } = useSelector(selectAuth);
@@ -25,6 +28,17 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
   const [allMessages, setAllMessages] = useState<any[]>([]);
   const { id, fullName } = route.params;
   const { socket, state: socketState } = useSocket();
+  const isFocused = useIsFocused();
+  const [otherTyping, setOtherTyping] = useState(false);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { onKeystroke, stop: stopTyping } = useTypingEmitter(socket, id);
+
+  /** Tells the server the member has seen this conversation (blue ticks for the other person). */
+  const markRead = useCallback(() => {
+    if (socket?.connected && isFocused && AppState.currentState === "active") {
+      socket.emit("message:read", { with: id });
+    }
+  }, [socket, isFocused, id]);
 
   const { data: chatData, isLoading, isFetching, error, refetch } = useGetChatHistoryQuery(
     { id, page, limit: PAGE_SIZE },
@@ -39,45 +53,52 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
     skip: id === "admin",
     refetchOnMountOrArgChange: true,
   });
-  const [sendMessage, { isLoading: isSending }] = useSendMessageMutation();
+  const [sendMessage] = useSendMessageMutation();
   const [blockUser, { isLoading: isBlocking }] = useBlockUserMutation();
   const [reportMessage] = useReportMessageMutation();
 
   useEffect(() => {
     setPage(1);
     setAllMessages([]);
+    setOtherTyping(false);
     pendingMessage.current = null;
   }, [id]);
 
+  // Opening or returning to the conversation reads what arrived meanwhile.
+  useEffect(() => {
+    if (isFocused) markRead();
+  }, [isFocused, markRead]);
+
   const handleSend = async () => {
     const content = text.trim();
-    if (!content || !user?._id || isSending) return;
+    if (!content || !user?._id) return;
     if (pendingMessage.current?.content !== content) pendingMessage.current = { content, id: Crypto.randomUUID() };
+    const clientMessageId = pendingMessage.current.id;
+    stopTyping();
 
-    const tempId = `temp_${Date.now()}`;
+    const tempId = `temp_${clientMessageId}`;
     const optimistic = {
       _id: tempId,
+      clientMessageId,
       sender: user._id,
       receiver: id,
       content,
       createdAt: new Date().toISOString(),
     };
-    setAllMessages((current) => [...current, optimistic]);
+    setAllMessages((current) => upsertMessage(current, optimistic));
     setText("");
 
     try {
       const savedMessage = await sendMessage({
         receiver: id,
         content,
-        clientMessageId: pendingMessage.current.id,
+        clientMessageId,
       }).unwrap();
-      setAllMessages((current) => {
-        const withoutTemp = current.filter((message) => message._id !== tempId);
-        if (!savedMessage?._id || withoutTemp.some((message) => message._id === savedMessage._id)) {
-          return withoutTemp;
-        }
-        return [...withoutTemp, savedMessage];
-      });
+      setAllMessages((current) =>
+        savedMessage?._id
+          ? upsertMessage(current, { ...savedMessage, clientMessageId })
+          : current.filter((message) => message._id !== tempId)
+      );
       pendingMessage.current = null;
     } catch (error) {
       setAllMessages((current) => current.filter((message) => message._id !== tempId));
@@ -99,7 +120,12 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
     if (!incomingMessages.length) return;
 
     setAllMessages((current) => {
-      const combined = page === 1 ? incomingMessages : [...incomingMessages, ...current];
+      if (page === 1) {
+        // Keep anything still sending; take the server's copy of everything else.
+        const pending = current.filter((message) => String(message._id).startsWith("temp_"));
+        return pending.reduce(upsertMessage, incomingMessages);
+      }
+      const combined = [...incomingMessages, ...current];
       const uniqueMessages = new Map(combined.map((message: any) => [message._id, message]));
       return Array.from(uniqueMessages.values());
     });
@@ -107,22 +133,35 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
 
   useEffect(() => {
     if (!socket || !user?._id) return;
-    const eventName = `newMessage_${[user._id, id].sort().join("_")}`;
     const handleNewMessage = (newMessage: any) => {
-      setAllMessages((current) => {
-        const withoutTemp = current.filter(
-          (m) => !(String(m._id).startsWith("temp_") && m.content === newMessage.content && m.sender === newMessage.sender)
-        );
-        if (withoutTemp.some((message) => message._id === newMessage._id)) return withoutTemp;
-        return [...withoutTemp, newMessage];
-      });
+      if (!isInConversation(newMessage, user._id, id)) return;
+      setAllMessages((current) => upsertMessage(current, newMessage));
+      if (String(newMessage.sender) === String(id)) {
+        setOtherTyping(false);
+        markRead();
+      }
+    };
+    const handleStatus = (update: any) => {
+      if (String(update.with) !== String(id)) return;
+      setAllMessages((current) => applyStatus(current, update));
+    };
+    const handleTyping = ({ from, isTyping }: { from: string; isTyping: boolean }) => {
+      if (String(from) !== String(id)) return;
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+      setOtherTyping(Boolean(isTyping));
+      if (isTyping) typingTimer.current = setTimeout(() => setOtherTyping(false), TYPING_TIMEOUT_MS);
     };
 
-    socket.on(eventName, handleNewMessage);
+    socket.on("message:new", handleNewMessage);
+    socket.on("message:status", handleStatus);
+    socket.on("typing", handleTyping);
     return () => {
-      socket.off(eventName, handleNewMessage);
+      socket.off("message:new", handleNewMessage);
+      socket.off("message:status", handleStatus);
+      socket.off("typing", handleTyping);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
     };
-  }, [socket, id, user?._id]);
+  }, [socket, id, user?._id, markRead]);
 
   useEffect(() => {
     if (!socket) return;
@@ -132,13 +171,16 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
     };
     socket.on("connect", recover);
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") recover();
+      if (state === "active") {
+        recover();
+        markRead();
+      }
     });
     return () => {
       socket.off("connect", recover);
       subscription.remove();
     };
-  }, [socket, page, refetch]);
+  }, [socket, page, refetch, markRead]);
 
   const confirmBlock = () => {
     if (id === "admin" || isBlocking) return;
@@ -203,7 +245,7 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
           </TouchableOpacity>
           <ContactListItem
             name={fullName}
-            subtext={id === "admin" ? "CMDA Nigeria" : recipientData?.membershipId || "CMDA Member"}
+            subtext={otherTyping ? "typing…" : id === "admin" ? "CMDA Nigeria" : recipientData?.membershipId || "CMDA Member"}
             avatar={recipientData?.avatarUrl}
             unreadCount={0}
           />
@@ -219,10 +261,10 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
         </SafeAreaView>
       ),
     });
-  }, [fullName, id, navigation, recipientData?.avatarUrl, recipientData?.membershipId, isBlocking]);
+  }, [fullName, id, navigation, recipientData?.avatarUrl, recipientData?.membershipId, isBlocking, otherTyping]);
 
   const hasMore = !!chatData?.pagination?.hasMore;
-  const cannotSend = !text.trim() || !user?._id || isSending;
+  const cannotSend = !text.trim() || !user?._id;
 
   return (
     <View style={styles.screen}>
@@ -238,6 +280,7 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           onContentSizeChange={() => {
+            // Also scrolls when the typing bubble appears.
             if (page === 1) listRef.current?.scrollToEnd({ animated: true });
           }}
           ListHeaderComponent={
@@ -258,9 +301,11 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
               ) : null}
             </>
           }
+          ListFooterComponent={otherTyping ? <TypingBubble /> : null}
           renderItem={({ item }) => (
             <MessageCard
               type={String(item.sender) === String(user?._id) ? "sender" : "receiver"}
+              status={messageStatus(item)}
               message={item.content}
               onLongPress={() => confirmReport(item)}
               timestamp={new Date(item.createdAt || item.updatedAt).toLocaleString("en-US", {
@@ -279,8 +324,12 @@ const SingleMessageScreen = ({ navigation, route }: any) => {
               numberOfLines={1}
               style={styles.input}
               value={text}
-              editable={!isSending}
-              onChangeText={setText}
+              onChangeText={(value) => {
+                setText(value);
+                if (value.trim()) onKeystroke();
+                else stopTyping();
+              }}
+              onBlur={stopTyping}
               cursorColor={palette.primary}
               selectionColor={palette.primary}
               placeholder="Type a message..."
